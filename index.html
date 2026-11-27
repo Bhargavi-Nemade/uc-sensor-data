@@ -7,46 +7,74 @@
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
     <style>
-        body { font-family: Arial, sans-serif; padding: 20px; text-align: center; background-color: #f4f4f9; margin: 0; }
-        .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); max-width: 600px; margin: auto; }
-        input { padding: 10px; font-size: 15px; border-radius: 6px; border: 1px solid #ccc; width: 220px; text-align: center; }
-        button { padding: 12px 22px; font-size: 15px; margin: 10px 6px; cursor: pointer; border: none; border-radius: 6px; background-color: #007bff; color: white; }
-        button:disabled { background-color: #cccccc; cursor: not-allowed; }
-        #stopBtn { background-color: #dc3545; }
-        textarea { width: 100%; height: 150px; margin-top: 12px; font-family: monospace; font-size: 12px; padding: 10px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box; }
-        .nav-link { display: inline-block; margin-top: 14px; color: #007bff; font-weight: bold; text-decoration: none; }
-        .row { margin: 12px 0; }
-        label { display: block; font-size: 14px; font-weight: bold; margin-bottom: 6px; }
-        .small-check { font-size: 13px; color: #555; }
+        :root { --ink: #1c2530; --muted: #5d6b7a; --line: #d5dce4; --bg: #eef2f6; --card: #ffffff; --go: #0b6bcb; --stop: #c62f3e; }
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--ink); }
+        .card { background: var(--card); max-width: 560px; margin: 0 auto; padding: 20px; border-radius: 10px; border: 1px solid var(--line); }
+        h1 { font-size: 1.25rem; margin: 0 0 4px; }
+        .sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 16px; }
+        label { display: block; font-size: 0.85rem; color: var(--muted); margin: 12px 0 4px; }
+        select, input[type=text] { width: 100%; padding: 10px; font-size: 1rem; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+        .row { display: flex; gap: 10px; margin-top: 16px; }
+        button { flex: 1; padding: 14px; font-size: 1rem; border: none; border-radius: 6px; color: #fff; background: var(--go); cursor: pointer; }
+        button#stopBtn { background: var(--stop); }
+        button:disabled { background: #b8c1cb; cursor: not-allowed; }
+        :focus-visible { outline: 3px solid #f2b705; outline-offset: 2px; }
+        dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 18px 0 0; font-size: 0.9rem; }
+        dt { color: var(--muted); }
+        dd { margin: 0; font-variant-numeric: tabular-nums; word-break: break-all; }
+        #msg { margin-top: 14px; min-height: 1.4em; font-size: 0.9rem; color: var(--stop); }
+        textarea { width: 100%; height: 130px; margin-top: 10px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
     </style>
 </head>
 <body>
-    <div class="card">
-        <h2>Urban Sensor Data Collector</h2>
-        <p>Streams iPhone motion + Dublin weather &amp; air quality to Firestore</p>
+    <main class="card">
+        <h1>Urban sensor collector</h1>
+        <p class="sub">Streams phone motion, GPS and a session label to the cloud. Keep this tab open and the screen on while recording.</p>
+
+        <label for="nameInput">Your name or nickname (optional)</label>
+        <input type="text" id="nameInput" maxlength="30" autocomplete="off">
+
+        <label for="labelSelect">What are you doing?</label>
+        <select id="labelSelect">
+            <option value="" selected disabled>Choose an activity</option>
+            <option value="still">Standing or sitting still</option>
+            <option value="walking">Walking</option>
+            <option value="cycling">Cycling</option>
+            <option value="bus">Bus</option>
+            <option value="train">Train or DART</option>
+            <option value="luas">Luas</option>
+            <option value="car">Car</option>
+        </select>
+
+        <label for="positionSelect">Where is the phone?</label>
+        <select id="positionSelect">
+            <option value="" selected disabled>Choose a position</option>
+            <option value="pocket">Trouser pocket</option>
+            <option value="hand">In hand</option>
+            <option value="bag">Bag</option>
+            <option value="mount">Handlebar or car mount</option>
+        </select>
 
         <div class="row">
-            <label for="userIdInput">User / Session ID (for multi-user support):</label>
-            <input type="text" id="userIdInput" value="user_1" placeholder="e.g. user_1 or alice">
+            <button id="startBtn">Start recording</button>
+            <button id="stopBtn" disabled>Stop recording</button>
         </div>
+        <div id="msg" role="status"></div>
 
-        <div class="row small-check">
-            <label style="display:inline; font-weight:normal;">
-                <input type="checkbox" id="clearDbCheck" style="width:auto;">
-                Clear old Firestore logs for this User ID before starting
-            </label>
-        </div>
+        <dl>
+            <dt>User ID</dt><dd id="uiUser">-</dd>
+            <dt>Session ID</dt><dd id="uiSession">-</dd>
+            <dt>Samples recorded</dt><dd id="uiSamples">0</dd>
+            <dt>Samples uploaded</dt><dd id="uiUploaded">0</dd>
+            <dt>Batches uploaded</dt><dd id="uiBatches">0</dd>
+            <dt>Failed batches</dt><dd id="uiFailed">0</dd>
+            <dt>GPS</dt><dd id="uiGps">off</dd>
+            <dt>Last weather poll</dt><dd id="uiWeather">-</dd>
+        </dl>
 
-        <button id="startBtn">Start Recording</button>
-        <button id="stopBtn" disabled>Stop Recording</button>
-
-        <p>Motion points collected: <span id="counter" style="font-weight: bold; color: #007bff;">0</span></p>
-
-        <h3>Status / Log Preview:</h3>
-        <textarea id="output" placeholder="Logs will appear here when recording starts..."></textarea>
-
-        <a class="nav-link" href="dashboard.html">Open Live Fusion &amp; Actuation Dashboard &rarr;</a>
-    </div>
+        <textarea id="output" readonly placeholder="Status log"></textarea>
+    </main>
 
     <script>
         const firebaseConfig = {
@@ -60,107 +88,184 @@
         };
         firebase.initializeApp(firebaseConfig);
         const db = firebase.firestore();
+        const serverTs = () => firebase.firestore.FieldValue.serverTimestamp();
 
-        let sensorData = [];
-        let weatherDataLogs = [];
+        const BATCH_MS = 5000;        // one Firestore document per 5 s of samples
+        const WEATHER_MS = 300000;    // poll Open-Meteo every 5 minutes
+
+        const $ = (id) => document.getElementById(id);
+        const r3 = (v) => (v == null || isNaN(v)) ? 0 : Math.round(v * 1000) / 1000;
+
+        function getUserId() {
+            let id = null;
+            try { id = localStorage.getItem('userId'); } catch (e) {}
+            if (!id) {
+                const rnd = (window.crypto && crypto.randomUUID) ? crypto.randomUUID().slice(0, 8) : Math.random().toString(36).slice(2, 10);
+                id = 'u_' + rnd;
+                try { localStorage.setItem('userId', id); } catch (e) {}
+            }
+            return id;
+        }
+
+        const userId = getUserId();
+        $('uiUser').textContent = userId;
+        try { $('nameInput').value = localStorage.getItem('displayName') || ''; } catch (e) {}
+
         let isRecording = false;
-        let dataCount = 0;
-        let openDataInterval;
-        let currentUserId = "user_1";
+        let sessionId = null;
+        let label = null;
+        let phonePosition = null;
+        let displayName = '';
+        let sampleCount = 0, uploadedSamples = 0, batchesOk = 0, batchesFailed = 0;
+        let csvRows = [];
+        let buf = newBuf();
+        let lastPos = null;
+        let watchId = null;
+        let batchTimer = null, weatherTimer = null, uiTimer = null;
+        let wakeLock = null;
 
-        function logMsg(msg) {
-            const box = document.getElementById("output");
-            box.value = msg + "\n" + box.value;
+        function newBuf() { return { t0: null, dt: [], ax: [], ay: [], az: [], gx: [], gy: [], gz: [] }; }
+
+        function log(text) {
+            const box = $('output');
+            box.value = new Date().toLocaleTimeString() + '  ' + text + '\n' + box.value;
         }
 
-        function downloadCSV(filename, csvContent) {
-            const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.href = url;
-            link.setAttribute("download", filename);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(url);
-        }
-        
-        async function clearUserCollection(collectionName, userId) {
-            const snap = await db.collection(collectionName).where("userId", "==", userId).get();
-            if (snap.empty) return;
-            const batch = db.batch();
-            snap.docs.forEach(doc => batch.delete(doc.ref));
-            await batch.commit();
+        function refreshUi() {
+            $('uiSamples').textContent = sampleCount;
+            $('uiUploaded').textContent = uploadedSamples;
+            $('uiBatches').textContent = batchesOk;
+            $('uiFailed').textContent = batchesFailed;
+            if (lastPos) {
+                $('uiGps').textContent = lastPos.lat.toFixed(5) + ', ' + lastPos.lon.toFixed(5) + ' (±' + Math.round(lastPos.acc) + ' m)';
+            }
         }
 
-        document.getElementById("startBtn").addEventListener("click", async () => {
-            const rawId = document.getElementById("userIdInput").value.trim();
-            currentUserId = rawId || "user_1";
-            document.getElementById("userIdInput").value = currentUserId;
-            if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+        async function lockScreen() {
+            try {
+                if ('wakeLock' in navigator) {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                    log('Screen wake lock on');
+                } else {
+                    log('Wake lock not supported: keep the screen on manually');
+                }
+            } catch (e) { log('Wake lock failed: ' + e.message); }
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (isRecording && document.visibilityState === 'visible') lockScreen();
+            if (isRecording && document.visibilityState === 'hidden') log('Page hidden: iOS may pause recording');
+        });
+
+        $('startBtn').addEventListener('click', async () => {
+            $('msg').textContent = '';
+            if (!$('labelSelect').value || !$('positionSelect').value) {
+                $('msg').textContent = 'Choose an activity and a phone position first.';
+                return;
+            }
+
+            if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
                 try {
                     const response = await DeviceMotionEvent.requestPermission();
-                    if (response !== "granted") {
-                        alert("Motion sensor permission denied.");
+                    if (response !== 'granted') {
+                        $('msg').textContent = 'Motion permission denied. Allow it in Safari settings and retry.';
                         return;
                     }
                 } catch (e) {
-                    console.error(e);
+                    $('msg').textContent = 'Could not request motion permission: ' + e.message;
+                    return;
                 }
             }
 
-            document.getElementById("startBtn").disabled = true;
-            document.getElementById("stopBtn").disabled = false;
-            document.getElementById("output").value = "";
+            label = $('labelSelect').value;
+            phonePosition = $('positionSelect').value;
+            displayName = $('nameInput').value.trim();
+            try { localStorage.setItem('displayName', displayName); } catch (e) {}
 
-            if (document.getElementById("clearDbCheck").checked) {
-                logMsg(`Clearing previous logs for "${currentUserId}"...`);
-                await clearUserCollection("sensor_logs", currentUserId);
-                await clearUserCollection("open_weather_logs", currentUserId);
-            }
-
-            dataCount = 0;
-            document.getElementById("counter").innerText = "0";
-            sensorData = [["timestamp", "userId", "accel_x", "accel_y", "accel_z"]];
-            weatherDataLogs = [[
-                "timestamp", "userId", "temperature_c", "apparent_temperature_c",
-                "humidity_percent", "precipitation", "wind_speed", "wind_direction",
-                "wind_gusts", "pressure_msl", "european_aqi", "pm2_5", "pm10",
-                "nitrogen_dioxide", "ozone"
-            ]];
-
+            sessionId = userId + '_' + Date.now();
+            sampleCount = 0; uploadedSamples = 0; batchesOk = 0; batchesFailed = 0;
+            csvRows = [['timestamp', 'accel_x', 'accel_y', 'accel_z', 'grav_x', 'grav_y', 'grav_z']];
+            buf = newBuf();
+            lastPos = null;
             isRecording = true;
-            logMsg(`Started recording as "${currentUserId}".`);
 
-            window.addEventListener("devicemotion", handleMotion);
+            $('uiSession').textContent = sessionId;
+            $('startBtn').disabled = true;
+            $('stopBtn').disabled = false;
+            $('labelSelect').disabled = true;
+            $('positionSelect').disabled = true;
+
+            db.collection('sessions').doc(sessionId).set({
+                sessionId, userId, displayName, label, phonePosition,
+                status: 'recording',
+                userAgent: navigator.userAgent,
+                startedAt: serverTs(),
+                startedAtClient: new Date().toISOString()
+            }).catch((e) => log('Session write failed: ' + e.message));
+
+            startGps();
+            lockScreen();
+            window.addEventListener('devicemotion', handleMotion);
+            batchTimer = setInterval(flushBatch, BATCH_MS);
             fetchAndPushOpenData();
-            openDataInterval = setInterval(fetchAndPushOpenData, 30000);
+            weatherTimer = setInterval(fetchAndPushOpenData, WEATHER_MS);
+            uiTimer = setInterval(refreshUi, 500);
+            log('Recording started: ' + label + ', phone in ' + phonePosition);
         });
 
-        async function handleMotion(event) {
+        function handleMotion(event) {
             if (!isRecording) return;
-            const timestamp = new Date().toISOString();
-            const acc = event.acceleration || event.accelerationIncludingGravity || {};
-            const x = acc.x ? Number(acc.x.toFixed(4)) : 0;
-            const y = acc.y ? Number(acc.y.toFixed(4)) : 0;
-            const z = acc.z ? Number(acc.z.toFixed(4)) : 0;
+            const now = Date.now();
+            if (buf.t0 === null) buf.t0 = now;
+            const a = event.acceleration || {};
+            const g = event.accelerationIncludingGravity || {};
+            const ax = r3(a.x), ay = r3(a.y), az = r3(a.z);
+            const gx = r3(g.x), gy = r3(g.y), gz = r3(g.z);
+            buf.dt.push(now - buf.t0);
+            buf.ax.push(ax); buf.ay.push(ay); buf.az.push(az);
+            buf.gx.push(gx); buf.gy.push(gy); buf.gz.push(gz);
+            csvRows.push([new Date(now).toISOString(), ax, ay, az, gx, gy, gz]);
+            sampleCount++;
+        }
 
-            dataCount++;
-            document.getElementById("counter").innerText = dataCount;
-            sensorData.push([timestamp, currentUserId, x, y, z]);
+        function flushBatch() {
+            if (!buf.dt.length) return;
+            const b = buf;
+            buf = newBuf();
+            const n = b.dt.length;
+            const doc = {
+                userId, sessionId, label, phonePosition,
+                t0: new Date(b.t0).toISOString(),
+                n,
+                durationMs: b.dt[n - 1],
+                dt: b.dt,
+                ax: b.ax, ay: b.ay, az: b.az,
+                gx: b.gx, gy: b.gy, gz: b.gz,
+                gps: lastPos,
+                createdAt: serverTs()
+            };
+            db.collection('sensor_batches').add(doc)
+                .then(() => { batchesOk++; uploadedSamples += n; })
+                .catch((e) => { batchesFailed++; log('Batch write failed: ' + e.message); });
+        }
 
-            try {
-                await db.collection("sensor_logs").add({
-                    userId: currentUserId,
-                    timestamp: timestamp,
-                    accel_x: x,
-                    accel_y: y,
-                    accel_z: z,
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                });
-            } catch (error) {
-                console.error("Error writing motion log:", error);
-            }
+        function startGps() {
+            if (!('geolocation' in navigator)) { $('uiGps').textContent = 'not supported'; return; }
+            $('uiGps').textContent = 'waiting for fix';
+            watchId = navigator.geolocation.watchPosition(
+                (p) => {
+                    lastPos = {
+                        lat: p.coords.latitude,
+                        lon: p.coords.longitude,
+                        acc: p.coords.accuracy,
+                        speed: p.coords.speed,
+                        heading: p.coords.heading,
+                        t: new Date(p.timestamp).toISOString()
+                    };
+                },
+                (err) => { $('uiGps').textContent = 'error: ' + err.message; log('GPS: ' + err.message); },
+                { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+            );
         }
 
         async function fetchAndPushOpenData() {
@@ -168,71 +273,75 @@
             try {
                 const weatherUrl = "https://api.open-meteo.com/v1/forecast?latitude=53.3498&longitude=-6.2603&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl&timezone=UTC";
                 const aqUrl = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=53.3498&longitude=-6.2603&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=UTC";
-
                 const [weatherRes, aqRes] = await Promise.all([fetch(weatherUrl), fetch(aqUrl)]);
-                const weatherData = await weatherRes.json();
-                const aqData = await aqRes.json();
+                const w = (await weatherRes.json()).current || {};
+                const aq = (await aqRes.json()).current || {};
 
-                const timestamp = new Date().toISOString();
-                const temp = weatherData.current?.temperature_2m ?? null;
-                const apparentTemp = weatherData.current?.apparent_temperature ?? null;
-                const humidity = weatherData.current?.relative_humidity_2m ?? null;
-                const precipitation = weatherData.current?.precipitation ?? null;
-                const windSpeed = weatherData.current?.wind_speed_10m ?? null;
-                const windDir = weatherData.current?.wind_direction_10m ?? null;
-                const windGusts = weatherData.current?.wind_gusts_10m ?? null;
-                const pressure = weatherData.current?.pressure_msl ?? null;
-                const aqi = aqData.current?.european_aqi ?? null;
-                const pm25 = aqData.current?.pm2_5 ?? null;
-                const pm10 = aqData.current?.pm10 ?? null;
-                const no2 = aqData.current?.nitrogen_dioxide ?? null;
-                const ozone = aqData.current?.ozone ?? null;
+                const apiTime = w.time ? new Date(w.time + 'Z').toISOString() : null;
+                const aqApiTime = aq.time ? new Date(aq.time + 'Z').toISOString() : null;
+                const docId = w.time || new Date().toISOString();
 
-                const payload = {
-                    userId: currentUserId,
-                    timestamp: timestamp,
-                    temperature_c: temp,
-                    apparent_temperature_c: apparentTemp,
-                    humidity_percent: humidity,
-                    precipitation: precipitation,
-                    wind_speed: windSpeed,
-                    wind_direction: windDir,
-                    wind_gusts: windGusts,
-                    pressure_msl: pressure,
-                    european_aqi: aqi,
-                    pm2_5: pm25,
-                    pm10: pm10,
-                    nitrogen_dioxide: no2,
-                    ozone: ozone,
+                await db.collection('open_weather_logs').doc(docId).set({
+                    timestamp: new Date().toISOString(),
+                    apiTime,
+                    aqApiTime,
+                    temperature_c: w.temperature_2m ?? null,
+                    apparent_temperature_c: w.apparent_temperature ?? null,
+                    humidity_percent: w.relative_humidity_2m ?? null,
+                    precipitation: w.precipitation ?? null,
+                    wind_speed: w.wind_speed_10m ?? null,
+                    wind_direction: w.wind_direction_10m ?? null,
+                    wind_gusts: w.wind_gusts_10m ?? null,
+                    pressure_msl: w.pressure_msl ?? null,
+                    european_aqi: aq.european_aqi ?? null,
+                    pm2_5: aq.pm2_5 ?? null,
+                    pm10: aq.pm10 ?? null,
+                    nitrogen_dioxide: aq.nitrogen_dioxide ?? null,
+                    ozone: aq.ozone ?? null,
                     source: "Open-Meteo Weather & Air Quality",
-                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                };
-
-                await db.collection("open_weather_logs").add(payload);
-                weatherDataLogs.push([
-                    timestamp, currentUserId, temp, apparentTemp, humidity, precipitation,
-                    windSpeed, windDir, windGusts, pressure, aqi, pm25, pm10, no2, ozone
-                ]);
-                logMsg(`Pushed Dublin weather (${temp}°C) & AQI (${aqi}) for ${currentUserId}.`);
+                    polledBy: userId,
+                    createdAt: serverTs()
+                });
+                $('uiWeather').textContent = new Date().toLocaleTimeString() + ' (API time ' + (w.time || '?') + ' UTC)';
+                log('Weather and air quality saved');
             } catch (error) {
-                console.error("Error fetching open data:", error);
-                logMsg("Error fetching Open-Meteo data (check console).");
+                log('Open data error: ' + error.message);
             }
         }
 
-        document.getElementById("stopBtn").addEventListener("click", () => {
+        $('stopBtn').addEventListener('click', () => {
             isRecording = false;
-            window.removeEventListener("devicemotion", handleMotion);
-            clearInterval(openDataInterval);
+            window.removeEventListener('devicemotion', handleMotion);
+            clearInterval(batchTimer);
+            clearInterval(weatherTimer);
+            clearInterval(uiTimer);
+            flushBatch();
+            if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+            if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
 
-            document.getElementById("startBtn").disabled = false;
-            document.getElementById("stopBtn").disabled = true;
-            logMsg(`Stopped. Total motion points: ${dataCount}. Downloading CSVs...`);
+            db.collection('sessions').doc(sessionId).update({
+                status: 'done',
+                endedAt: serverTs(),
+                endedAtClient: new Date().toISOString(),
+                sampleCount
+            }).catch((e) => log('Session update failed: ' + e.message));
 
-            downloadCSV(`${currentUserId}_sensor_data.csv`, sensorData.map(r => r.join(",")).join("\n"));
-            if (weatherDataLogs.length > 1) {
-                downloadCSV(`${currentUserId}_dublin_weather_aq.csv`, weatherDataLogs.map(r => r.join(",")).join("\n"));
-            }
+            $('startBtn').disabled = false;
+            $('stopBtn').disabled = true;
+            $('labelSelect').disabled = false;
+            $('positionSelect').disabled = false;
+            setTimeout(refreshUi, 1500);
+            log('Stopped. ' + sampleCount + ' samples recorded; uploads may take a few seconds to finish.');
+
+            const csvContent = csvRows.map((e) => e.join(',')).join('\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.setAttribute('download', sessionId + '.csv');
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
         });
     </script>
 </body>
