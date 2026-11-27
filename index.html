@@ -3,28 +3,49 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>iPhone Sensor Collector</title>
+    <title>Urban Sensor Collector</title>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
     <style>
-        body { font-family: Arial, sans-serif; padding: 20px; text-align: center; background-color: #f4f4f9; }
-        button { padding: 12px 24px; font-size: 16px; margin: 10px; cursor: pointer; border: none; border-radius: 5px; background-color: #007bff; color: white; }
+        body { font-family: Arial, sans-serif; padding: 20px; text-align: center; background-color: #f4f4f9; margin: 0; }
+        .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); max-width: 600px; margin: auto; }
+        input { padding: 10px; font-size: 15px; border-radius: 6px; border: 1px solid #ccc; width: 220px; text-align: center; }
+        button { padding: 12px 22px; font-size: 15px; margin: 10px 6px; cursor: pointer; border: none; border-radius: 6px; background-color: #007bff; color: white; }
         button:disabled { background-color: #cccccc; cursor: not-allowed; }
         #stopBtn { background-color: #dc3545; }
-        textarea { width: 100%; height: 180px; margin-top: 15px; font-family: monospace; font-size: 12px; padding: 8px; border-radius: 4px; border: 1px solid #ccc; }
-        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); max-width: 600px; margin: auto; }
+        textarea { width: 100%; height: 150px; margin-top: 12px; font-family: monospace; font-size: 12px; padding: 10px; border-radius: 6px; border: 1px solid #ccc; box-sizing: border-box; }
+        .nav-link { display: inline-block; margin-top: 14px; color: #007bff; font-weight: bold; text-decoration: none; }
+        .row { margin: 12px 0; }
+        label { display: block; font-size: 14px; font-weight: bold; margin-bottom: 6px; }
+        .small-check { font-size: 13px; color: #555; }
     </style>
 </head>
 <body>
     <div class="card">
         <h2>Urban Sensor Data Collector</h2>
-        <p>Target: &gt;1,000 data points</p>
+        <p>Streams iPhone motion + Dublin weather &amp; air quality to Firestore</p>
+
+        <div class="row">
+            <label for="userIdInput">User / Session ID (for multi-user support):</label>
+            <input type="text" id="userIdInput" value="user_1" placeholder="e.g. user_1 or alice">
+        </div>
+
+        <div class="row small-check">
+            <label style="display:inline; font-weight:normal;">
+                <input type="checkbox" id="clearDbCheck" style="width:auto;">
+                Clear old Firestore logs for this User ID before starting
+            </label>
+        </div>
+
         <button id="startBtn">Start Recording</button>
         <button id="stopBtn" disabled>Stop Recording</button>
-        <p>Data points collected: <span id="counter" style="font-weight: bold; color: #007bff;">0</span></p>
+
+        <p>Motion points collected: <span id="counter" style="font-weight: bold; color: #007bff;">0</span></p>
 
         <h3>Status / Log Preview:</h3>
-        <textarea id="output" placeholder="Status/logs will appear here once you start recording"></textarea>
+        <textarea id="output" placeholder="Logs will appear here when recording starts..."></textarea>
+
+        <a class="nav-link" href="dashboard.html">Open Live Fusion &amp; Actuation Dashboard &rarr;</a>
     </div>
 
     <script>
@@ -39,31 +60,79 @@
         };
         firebase.initializeApp(firebaseConfig);
         const db = firebase.firestore();
-        
+
         let sensorData = [];
+        let weatherDataLogs = [];
         let isRecording = false;
         let dataCount = 0;
         let openDataInterval;
+        let currentUserId = "user_1";
 
-        document.getElementById('startBtn').addEventListener('click', async () => {
-            if (typeof DeviceMotionEvent.requestPermission === 'function') {
+        function logMsg(msg) {
+            const box = document.getElementById("output");
+            box.value = msg + "\n" + box.value;
+        }
+
+        function downloadCSV(filename, csvContent) {
+            const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.setAttribute("download", filename);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        }
+        
+        async function clearUserCollection(collectionName, userId) {
+            const snap = await db.collection(collectionName).where("userId", "==", userId).get();
+            if (snap.empty) return;
+            const batch = db.batch();
+            snap.docs.forEach(doc => batch.delete(doc.ref));
+            await batch.commit();
+        }
+
+        document.getElementById("startBtn").addEventListener("click", async () => {
+            const rawId = document.getElementById("userIdInput").value.trim();
+            currentUserId = rawId || "user_1";
+            document.getElementById("userIdInput").value = currentUserId;
+            if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
                 try {
                     const response = await DeviceMotionEvent.requestPermission();
-                    if (response !== 'granted') {
-                        alert("Sensor permission denied");
+                    if (response !== "granted") {
+                        alert("Motion sensor permission denied.");
                         return;
                     }
                 } catch (e) {
                     console.error(e);
                 }
             }
+
+            document.getElementById("startBtn").disabled = true;
+            document.getElementById("stopBtn").disabled = false;
+            document.getElementById("output").value = "";
+
+            if (document.getElementById("clearDbCheck").checked) {
+                logMsg(`Clearing previous logs for "${currentUserId}"...`);
+                await clearUserCollection("sensor_logs", currentUserId);
+                await clearUserCollection("open_weather_logs", currentUserId);
+            }
+
             dataCount = 0;
-            sensorData = [['timestamp', 'accel_x', 'accel_y', 'accel_z']];
+            document.getElementById("counter").innerText = "0";
+            sensorData = [["timestamp", "userId", "accel_x", "accel_y", "accel_z"]];
+            weatherDataLogs = [[
+                "timestamp", "userId", "temperature_c", "apparent_temperature_c",
+                "humidity_percent", "precipitation", "wind_speed", "wind_direction",
+                "wind_gusts", "pressure_msl", "european_aqi", "pm2_5", "pm10",
+                "nitrogen_dioxide", "ozone"
+            ]];
+
             isRecording = true;
-            document.getElementById('startBtn').disabled = true;
-            document.getElementById('stopBtn').disabled = false;
-            document.getElementById('output').value = "Recording & streaming data";
-            window.addEventListener('devicemotion', handleMotion);
+            logMsg(`Started recording as "${currentUserId}".`);
+
+            window.addEventListener("devicemotion", handleMotion);
             fetchAndPushOpenData();
             openDataInterval = setInterval(fetchAndPushOpenData, 30000);
         });
@@ -71,77 +140,99 @@
         async function handleMotion(event) {
             if (!isRecording) return;
             const timestamp = new Date().toISOString();
-            const x = event.acceleration.x ? event.acceleration.x.toFixed(4) : 0;
-            const y = event.acceleration.y ? event.acceleration.y.toFixed(4) : 0;
-            const z = event.acceleration.z ? event.acceleration.z.toFixed(4) : 0;     
+            const acc = event.acceleration || event.accelerationIncludingGravity || {};
+            const x = acc.x ? Number(acc.x.toFixed(4)) : 0;
+            const y = acc.y ? Number(acc.y.toFixed(4)) : 0;
+            const z = acc.z ? Number(acc.z.toFixed(4)) : 0;
+
             dataCount++;
-            sensorData.push([timestamp, x, y, z]);
-            document.getElementById('counter').innerText = dataCount;
+            document.getElementById("counter").innerText = dataCount;
+            sensorData.push([timestamp, currentUserId, x, y, z]);
+
             try {
                 await db.collection("sensor_logs").add({
+                    userId: currentUserId,
                     timestamp: timestamp,
-                    accel_x: parseFloat(x),
-                    accel_y: parseFloat(y),
-                    accel_z: parseFloat(z),
+                    accel_x: x,
+                    accel_y: y,
+                    accel_z: z,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
             } catch (error) {
-                console.error("Error writing to Firestore: ", error);
+                console.error("Error writing motion log:", error);
             }
         }
-        
+
         async function fetchAndPushOpenData() {
             if (!isRecording) return;
             try {
                 const weatherUrl = "https://api.open-meteo.com/v1/forecast?latitude=53.3498&longitude=-6.2603&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl&timezone=UTC";
                 const aqUrl = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=53.3498&longitude=-6.2603&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=UTC";
-                const [weatherRes, aqRes] = await Promise.all([
-                    fetch(weatherUrl),
-                    fetch(aqUrl)
-                ]);
+
+                const [weatherRes, aqRes] = await Promise.all([fetch(weatherUrl), fetch(aqUrl)]);
                 const weatherData = await weatherRes.json();
                 const aqData = await aqRes.json();
-                const combinedPayload = {
-                    timestamp: new Date().toISOString(),
-                    temperature_c: weatherData.current?.temperature_2m ?? null,
-                    apparent_temperature_c: weatherData.current?.apparent_temperature ?? null,
-                    humidity_percent: weatherData.current?.relative_humidity_2m ?? null,
-                    precipitation: weatherData.current?.precipitation ?? null,
-                    wind_speed: weatherData.current?.wind_speed_10m ?? null,
-                    wind_direction: weatherData.current?.wind_direction_10m ?? null,
-                    wind_gusts: weatherData.current?.wind_gusts_10m ?? null,
-                    pressure_msl: weatherData.current?.pressure_msl ?? null,
-                    european_aqi: aqData.current?.european_aqi ?? null,
-                    pm2_5: aqData.current?.pm2_5 ?? null,
-                    pm10: aqData.current?.pm10 ?? null,
-                    nitrogen_dioxide: aqData.current?.nitrogen_dioxide ?? null,
-                    ozone: aqData.current?.ozone ?? null,
+
+                const timestamp = new Date().toISOString();
+                const temp = weatherData.current?.temperature_2m ?? null;
+                const apparentTemp = weatherData.current?.apparent_temperature ?? null;
+                const humidity = weatherData.current?.relative_humidity_2m ?? null;
+                const precipitation = weatherData.current?.precipitation ?? null;
+                const windSpeed = weatherData.current?.wind_speed_10m ?? null;
+                const windDir = weatherData.current?.wind_direction_10m ?? null;
+                const windGusts = weatherData.current?.wind_gusts_10m ?? null;
+                const pressure = weatherData.current?.pressure_msl ?? null;
+                const aqi = aqData.current?.european_aqi ?? null;
+                const pm25 = aqData.current?.pm2_5 ?? null;
+                const pm10 = aqData.current?.pm10 ?? null;
+                const no2 = aqData.current?.nitrogen_dioxide ?? null;
+                const ozone = aqData.current?.ozone ?? null;
+
+                const payload = {
+                    userId: currentUserId,
+                    timestamp: timestamp,
+                    temperature_c: temp,
+                    apparent_temperature_c: apparentTemp,
+                    humidity_percent: humidity,
+                    precipitation: precipitation,
+                    wind_speed: windSpeed,
+                    wind_direction: windDir,
+                    wind_gusts: windGusts,
+                    pressure_msl: pressure,
+                    european_aqi: aqi,
+                    pm2_5: pm25,
+                    pm10: pm10,
+                    nitrogen_dioxide: no2,
+                    ozone: ozone,
                     source: "Open-Meteo Weather & Air Quality",
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 };
-                await db.collection("open_weather_logs").add(combinedPayload);
-                console.log("Weather & Air Quality data successfully pushed.");
+
+                await db.collection("open_weather_logs").add(payload);
+                weatherDataLogs.push([
+                    timestamp, currentUserId, temp, apparentTemp, humidity, precipitation,
+                    windSpeed, windDir, windGusts, pressure, aqi, pm25, pm10, no2, ozone
+                ]);
+                logMsg(`Pushed Dublin weather (${temp}°C) & AQI (${aqi}) for ${currentUserId}.`);
             } catch (error) {
                 console.error("Error fetching open data:", error);
+                logMsg("Error fetching Open-Meteo data (check console).");
             }
         }
 
-        document.getElementById('stopBtn').addEventListener('click', () => {
+        document.getElementById("stopBtn").addEventListener("click", () => {
             isRecording = false;
-            window.removeEventListener('devicemotion', handleMotion);
+            window.removeEventListener("devicemotion", handleMotion);
             clearInterval(openDataInterval);
-            document.getElementById('startBtn').disabled = false;
-            document.getElementById('stopBtn').disabled = true;
-            let csvContent = sensorData.map(e => e.join(",")).join("\n");
-            document.getElementById('output').value = `Stopped. Streamed ${dataCount} points to Firestore.`;
-            let blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-            let url = URL.createObjectURL(blob);
-            let link = document.createElement('a');
-            link.href = url;
-            link.setAttribute('download', 'iphone_sensor_data.csv');
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+
+            document.getElementById("startBtn").disabled = false;
+            document.getElementById("stopBtn").disabled = true;
+            logMsg(`Stopped. Total motion points: ${dataCount}. Downloading CSVs...`);
+
+            downloadCSV(`${currentUserId}_sensor_data.csv`, sensorData.map(r => r.join(",")).join("\n"));
+            if (weatherDataLogs.length > 1) {
+                downloadCSV(`${currentUserId}_dublin_weather_aq.csv`, weatherDataLogs.map(r => r.join(",")).join("\n"));
+            }
         });
     </script>
 </body>
