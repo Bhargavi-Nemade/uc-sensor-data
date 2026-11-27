@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Urban Fusion &amp; Actuation Dashboard</title>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f4f4f9; margin: 0; padding: 20px; color: #222; }
+        .container { max-width: 960px; margin: auto; }
+        .top-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+        .card { background: white; padding: 18px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 16px; }
+        .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+        .metric-box { background: #f8f9fc; padding: 14px; border-radius: 8px; border: 1px solid #e3e7ef; }
+        .metric-label { font-size: 12px; color: #555; text-transform: uppercase; }
+        .metric-val { font-size: 24px; font-weight: bold; margin-top: 4px; color: #007bff; }
+        .actuator-banner { padding: 14px 16px; border-radius: 8px; font-weight: bold; margin-top: 10px; }
+        .status-ok { background: #e6f4ea; color: #137333; border: 1px solid #b7e1cd; }
+        .status-warn { background: #fef7e0; color: #b06000; border: 1px solid #fad679; }
+        .status-alert { background: #fce8e6; color: #c5221f; border: 1px solid #f6aea9; }
+        select, button { padding: 8px 14px; font-size: 14px; border-radius: 6px; border: 1px solid #ccc; }
+        button { background: #007bff; color: white; border: none; cursor: pointer; }
+        a { color: #007bff; font-weight: bold; text-decoration: none; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+        th, td { border-bottom: 1px solid #eee; padding: 8px; text-align: left; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="top-bar">
+            <div>
+                <h2 style="margin:0;">Urban Sensor Fusion &amp; Actuation</h2>
+                <small>Real-time browser fusion of Firestore <code>sensor_logs</code> + <code>open_weather_logs</code></small>
+            </div>
+            <div>
+                <label for="userSelect"><strong>Active User:</strong></label>
+                <select id="userSelect">
+                    <option value="user_1">user_1</option>
+                    <option value="user_2">user_2</option>
+                </select>
+                <button id="refreshUsersBtn" title="Scan recent logs for more User IDs">Scan Users</button>
+                &nbsp;
+                <a href="index.html">&larr; Collector</a>
+            </div>
+        </div>
+
+        <!-- Fused Summary Metrics -->
+        <div class="card">
+            <h3 style="margin-top:0;">Fused Metrics (Latest 5s Window)</h3>
+            <div class="grid-3">
+                <div class="metric-box">
+                    <div class="metric-label">Motion Intensity (Std Dev |a|)</div>
+                    <div class="metric-val" id="motionStdVal">0.000</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-label">Matched Dublin AQI / Temp</div>
+                    <div class="metric-val" id="envSummaryVal">--</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-label">Urban Comfort / Exposure Score</div>
+                    <div class="metric-val" id="exposureScoreVal">0 / 100</div>
+                </div>
+            </div>
+
+            <!-- Emulated Actuation Output -->
+            <div id="actuatorBanner" class="actuator-banner status-ok">
+                Emulated Actuator: NORMAL — Conditions &amp; motion within baseline thresholds.
+            </div>
+            <div style="margin-top:10px; font-size:13px;">
+                <label><input type="checkbox" id="soundToggle"> Enable audio chime on alert actuation</label>
+            </div>
+        </div>
+
+        <!-- Charts -->
+        <div class="card">
+            <h3 style="margin-top:0;">Fused Timeline (Windowed Motion vs. Exposure Score)</h3>
+            <canvas id="fusionChart" height="110"></canvas>
+        </div>
+
+        <!-- Multi-User Live Comparison Table -->
+        <div class="card">
+            <h3 style="margin-top:0;">Multi-User Snapshot Comparison</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>User ID</th>
+                        <th>Latest Motion |a|</th>
+                        <th>Latest AQI</th>
+                        <th>Latest Exposure Score</th>
+                        <th>Emulated Actuator State</th>
+                    </tr>
+                </thead>
+                <tbody id="multiUserBody">
+                    <tr><td colspan="5">Waiting for Firestore data...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyAheLONGsLD_1Q-mNS0Wqyu8Elgic1CnWo",
+            authDomain: "urbancompsensorapp.firebaseapp.com",
+            projectId: "urbancompsensorapp",
+            storageBucket: "urbancompsensorapp.firebasestorage.app",
+            messagingSenderId: "1011731207001",
+            appId: "1:1011731207001:web:4b515fc3a4dd06fe7b7248",
+            measurementId: "G-RPT20JMLM2"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+
+        let latestMotionDocs = [];
+        let latestWeatherDocs = [];
+        let unsubMotion = null;
+        let unsubWeather = null;
+        let lastActuatorState = "NORMAL";
+
+        // Initialize Chart.js
+        const ctx = document.getElementById("fusionChart").getContext("2d");
+        const fusionChart = new Chart(ctx, {
+            type: "line",
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: "Motion Std Dev (m/s²)",
+                        data: [],
+                        borderColor: "#007bff",
+                        backgroundColor: "rgba(0,123,255,0.1)",
+                        tension: 0.25,
+                        yAxisID: "y"
+                    },
+                    {
+                        label: "Exposure Score (0–100)",
+                        data: [],
+                        borderColor: "#dc3545",
+                        backgroundColor: "rgba(220,53,69,0.1)",
+                        tension: 0.25,
+                        yAxisID: "y1"
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    y: { type: "linear", position: "left", beginAtZero: true, title: { display: true, text: "Motion Std Dev" } },
+                    y1: { type: "linear", position: "right", min: 0, max: 100, grid: { drawOnChartArea: false }, title: { display: true, text: "Exposure (0-100)" } }
+                }
+            }
+        });
+
+        function playBeep() {
+            if (!document.getElementById("soundToggle").checked) return;
+            try {
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = audioCtx.createOscillator();
+                osc.type = "triangle";
+                osc.frequency.setValueAtTime(660, audioCtx.currentTime);
+                osc.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.18);
+            } catch (e) {}
+        }
+
+        // Compute magnitude |a| = sqrt(x^2 + y^2 + z^2)
+        function calcMagnitude(doc) {
+            const x = Number(doc.accel_x) || 0;
+            const y = Number(doc.accel_y) || 0;
+            const z = Number(doc.accel_z) || 0;
+            return Math.sqrt(x * x + y * y + z * z);
+        }
+
+        // Find nearest weather log by timestamp (within 120s)
+        function findNearestWeather(targetMs, weatherList) {
+            if (!weatherList.length) return null;
+            let best = null;
+            let bestDiff = Infinity;
+            for (const w of weatherList) {
+                const wMs = Date.parse(w.timestamp);
+                if (Number.isNaN(wMs)) continue;
+                const diff = Math.abs(wMs - targetMs);
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    best = w;
+                }
+            }
+            return bestDiff <= 120000 ? best : null;
+        }
+
+        // Fusion algorithm: group motion into 5-second buckets, align with weather/AQI, score exposure
+        function fuseData(motionDocs, weatherDocs) {
+            const sortedMotion = [...motionDocs]
+                .filter(d => d.timestamp)
+                .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+
+            const bucketSizeMs = 5000;
+            const buckets = new Map();
+
+            for (const m of sortedMotion) {
+                const ms = Date.parse(m.timestamp);
+                if (Number.isNaN(ms)) continue;
+                const bucketKey = Math.floor(ms / bucketSizeMs) * bucketSizeMs;
+                if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
+                buckets.get(bucketKey).push(calcMagnitude(m));
+            }
+
+            const fusedRows = [];
+            for (const [bucketMs, mags] of Array.from(buckets.entries()).sort((a, b) => a[0] - b[0])) {
+                const mean = mags.reduce((s, v) => s + v, 0) / mags.length;
+                const variance = mags.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / mags.length;
+                const stdDev = Math.sqrt(variance);
+                const w = findNearestWeather(bucketMs + bucketSizeMs / 2, weatherDocs);
+
+                const aqi = w?.european_aqi ?? 25;
+                const windGusts = w?.wind_gusts ?? 0;
+                const precip = w?.precipitation ?? 0;
+                const temp = w?.temperature_c ?? null;
+
+                // Weighted exposure score (0 to 100)
+                const motionComponent = Math.min(45, stdDev * 15);
+                const aqiComponent = Math.min(35, (aqi / 100) * 35);
+                const weatherComponent = Math.min(20, (windGusts / 50) * 12 + (precip > 0 ? 8 : 0));
+                const exposureScore = Math.round(Math.min(100, motionComponent + aqiComponent + weatherComponent));
+
+                fusedRows.push({
+                    label: new Date(bucketMs).toLocaleTimeString(),
+                    meanMag: Number(mean.toFixed(3)),
+                    stdDev: Number(stdDev.toFixed(3)),
+                    aqi: aqi,
+                    temp: temp,
+                    windGusts: windGusts,
+                    precip: precip,
+                    exposureScore: exposureScore
+                });
+            }
+            return fusedRows;
+        }
+
+        function evaluateActuation(row) {
+            if (!row) {
+                return { state: "NORMAL", css: "status-ok", text: "Emulated Actuator: STANDBY — Awaiting data stream." };
+            }
+            if (row.exposureScore >= 65 || (row.stdDev > 2.2 && row.aqi >= 50)) {
+                return {
+                    state: "HIGH_ALERT",
+                    css: "status-alert",
+                    text: `Emulated Actuator: ALERT ACTIVE — High motion variability (${row.stdDev}) + AQI ${row.aqi}. Advisory: Slow pace / choose sheltered route.`
+                };
+            }
+            if (row.exposureScore >= 35 || row.windGusts >= 30 || row.precip > 0) {
+                return {
+                    state: "ADVISORY",
+                    css: "status-warn",
+                    text: `Emulated Actuator: ADVISORY — Moderate exposure score (${row.exposureScore}/100), wind gusts ${row.windGusts} km/h, rain ${row.precip} mm.`
+                };
+            }
+            return {
+                state: "NORMAL",
+                css: "status-ok",
+                text: `Emulated Actuator: NORMAL — Exposure score ${row.exposureScore}/100, AQI ${row.aqi}.`
+            };
+        }
+
+        function renderDashboard() {
+            const fused = fuseData(latestMotionDocs, latestWeatherDocs);
+            const latest = fused[fused.length - 1] || null;
+
+            document.getElementById("motionStdVal").innerText = latest ? latest.stdDev.toFixed(3) : "0.000";
+            document.getElementById("envSummaryVal").innerText = latest
+                ? `AQI ${latest.aqi}${latest.temp !== null ? ` | ${latest.temp}°C` : ""}`
+                : "--";
+            document.getElementById("exposureScoreVal").innerText = latest ? `${latest.exposureScore} / 100` : "0 / 100";
+
+            const act = evaluateActuation(latest);
+            const banner = document.getElementById("actuatorBanner");
+            banner.className = `actuator-banner ${act.css}`;
+            banner.innerText = act.text;
+
+            if (act.state !== "NORMAL" && act.state !== lastActuatorState) {
+                playBeep();
+            }
+            lastActuatorState = act.state;
+
+            const recent = fused.slice(-20);
+            fusionChart.data.labels = recent.map(r => r.label);
+            fusionChart.data.datasets[0].data = recent.map(r => r.stdDev);
+            fusionChart.data.datasets[1].data = recent.map(r => r.exposureScore);
+            fusionChart.update();
+
+            updateMultiUserTable(latest);
+        }
+
+        // Also pull recent docs across users to show a multi-user comparison row
+        async function updateMultiUserTable(selectedLatest) {
+            const selectedUser = document.getElementById("userSelect").value;
+            const snap = await db.collection("sensor_logs").orderBy("createdAt", "desc").limit(100).get();
+            const byUser = new Map();
+
+            snap.docs.forEach(d => {
+                const data = d.data();
+                const uid = data.userId || "user_1";
+                if (!byUser.has(uid)) byUser.set(uid, []);
+                byUser.get(uid).push(data);
+            });
+
+            if (!byUser.size) {
+                document.getElementById("multiUserBody").innerHTML = `<tr><td colspan="5">No sensor logs found yet.</td></tr>`;
+                return;
+            }
+
+            let html = "";
+            for (const [uid, docs] of byUser.entries()) {
+                const mags = docs.map(calcMagnitude);
+                const avgMag = (mags.reduce((a, b) => a + b, 0) / mags.length).toFixed(3);
+                const isSelected = uid === selectedUser && selectedLatest;
+                const aqi = isSelected ? selectedLatest.aqi : (latestWeatherDocs[0]?.european_aqi ?? "--");
+                const score = isSelected ? selectedLatest.exposureScore : Math.min(100, Math.round(avgMag * 8));
+                const state = score >= 65 ? "ALERT ACTIVE" : score >= 35 ? "ADVISORY" : "NORMAL";
+
+                html += `<tr>
+                    <td><strong>${uid}</strong></td>
+                    <td>${avgMag} m/s²</td>
+                    <td>${aqi}</td>
+                    <td>${score} / 100</td>
+                    <td>${state}</td>
+                </tr>`;
+            }
+            document.getElementById("multiUserBody").innerHTML = html;
+        }
+
+        function subscribeToUser(userId) {
+            if (unsubMotion) unsubMotion();
+            if (unsubWeather) unsubWeather();
+            latestMotionDocs = [];
+            latestWeatherDocs = [];
+
+            unsubMotion = db.collection("sensor_logs")
+                .where("userId", "==", userId)
+                .orderBy("createdAt", "desc")
+                .limit(150)
+                .onSnapshot(snap => {
+                    latestMotionDocs = snap.docs.map(d => d.data());
+                    renderDashboard();
+                }, err => console.error("Motion listener error:", err));
+
+            unsubWeather = db.collection("open_weather_logs")
+                .where("userId", "==", userId)
+                .orderBy("createdAt", "desc")
+                .limit(30)
+                .onSnapshot(snap => {
+                    latestWeatherDocs = snap.docs.map(d => d.data());
+                    renderDashboard();
+                }, err => console.error("Weather listener error:", err));
+        }
+
+        document.getElementById("userSelect").addEventListener("change", e => {
+            subscribeToUser(e.target.value);
+        });
+
+        document.getElementById("refreshUsersBtn").addEventListener("click", async () => {
+            const snap = await db.collection("sensor_logs").orderBy("createdAt", "desc").limit(100).get();
+            const users = new Set(["user_1", "user_2"]);
+            snap.docs.forEach(d => { if (d.data().userId) users.add(d.data().userId); });
+            const select = document.getElementById("userSelect");
+            const current = select.value;
+            select.innerHTML = Array.from(users).map(u => `<option value="${u}">${u}</option>`).join("");
+            if (users.has(current)) select.value = current;
+            subscribeToUser(select.value);
+        });
+
+        // Start listening on load
+        subscribeToUser(document.getElementById("userSelect").value);
+    </script>
+</body>
+</html>
