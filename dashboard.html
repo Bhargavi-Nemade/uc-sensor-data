@@ -17,6 +17,7 @@
         .good { background-color: #e6f1fb; border: 1px solid #007bff; color: #0c447c; }
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
         th, td { text-align: left; padding: 6px; border-bottom: 1px solid #ddd; }
+        button { padding: 8px 14px; font-size: 15px; margin-right: 8px; cursor: pointer; }
     </style>
 </head>
 <body>
@@ -49,6 +50,20 @@
     <div class="card"><div class="chart-box"><canvas id="doseChart"></canvas></div></div>
 
     <div class="card">
+        <h3>Extra task: improving the activity detection</h3>
+        <p>The activity guess is the weakest part of the analysis, so here it is measured and improved. In the table, rows are the real activity (from your label) and columns are what the rules detected. Auto-tune searches for better thresholds using every other saved recording, and checks them on the recordings it did not use.</p>
+        <p>Open each finished recording in the drop-down above once, so its results are saved. Refresh the page to go back to the original rules.</p>
+        <button id="tuneBtn">Auto-tune</button>
+        <ul id="evalList"></ul>
+        <table>
+            <thead>
+                <tr><th>Real / detected</th><th>still</th><th>walking</th><th>cycling</th><th>vehicle</th><th>Correct</th></tr>
+            </thead>
+            <tbody id="matrixBody"></tbody>
+        </table>
+    </div>
+
+    <div class="card">
         <h3>All users: saved results</h3>
         <table>
             <thead>
@@ -75,6 +90,13 @@
         // ---------- Settings you can change ----------
         // Litres of air a person breathes per minute (rough assumed values)
         const breathing = { still: 7, walking: 20, cycling: 30, vehicle: 8 };
+
+        // ---------- Rules for guessing the activity ----------
+        // baseRules are our original guesses. rules are the ones used right now
+        // (Auto-tune in the extra task section changes them)
+        const baseRules = { stillStd: 0.08, moveStd: 0.5, walkMin: 1.4, walkMax: 2.8, cycleMin: 0.6, vehicleSpeed: 9 };
+        let rules = Object.assign({}, baseRules);
+        const classes = ["still", "walking", "cycling", "vehicle"];
 
         // ---------- Variables ----------
         let weatherList = [];      // latest weather records
@@ -142,19 +164,23 @@
                 std: std,
                 jerk: jerk,
                 beats: beats,
-                speed: b.gps ? b.gps.speed : null,
+                speed: (b.gps && b.gps.speed != null && b.gps.speed >= 0) ? b.gps.speed : null,
                 truth: groupLabel(b.label)
             };
         }
 
         // ---------- STEP 2: guess the activity using simple rules ----------
         // These numbers are starting guesses and can be tuned using our own recordings
+        function classifyWith(r, std, beats, speed) {
+            if (std < r.stillStd) return "still";                                   // hardly moving
+            if (speed !== null && speed > r.vehicleSpeed) return "vehicle";         // too fast to walk or cycle
+            if (std > r.moveStd && beats >= r.walkMin && beats <= r.walkMax) return "walking";   // about 2 steps per second
+            if (std > r.moveStd && beats >= r.cycleMin && beats < r.walkMin) return "cycling";   // slower, smoother rhythm
+            return "vehicle";                                                       // gentle vibration, no steady rhythm
+        }
+
         function guessActivity(w) {
-            if (w.std < 0.08) return "still";                               // hardly moving
-            if (w.speed !== null && w.speed > 9) return "vehicle";          // too fast to walk or cycle
-            if (w.std > 0.5 && w.beats >= 1.4 && w.beats <= 2.8) return "walking";   // about 2 steps per second
-            if (w.std > 0.5 && w.beats >= 0.6 && w.beats < 1.4) return "cycling";    // slower, smoother rhythm
-            return "vehicle";                                               // gentle vibration, no steady rhythm
+            return classifyWith(rules, w.std, w.beats, w.speed);
         }
 
         // ---------- STEP 3: data fusion, find the weather closest in time ----------
@@ -267,6 +293,13 @@
             const session = sessions[currentId];
             if (session && session.status === "done" && !alreadySaved[currentId]) {
                 alreadySaved[currentId] = true;
+                // keep the small numbers for each window, the extra task section uses them
+                const features = windows.slice(-400).map(w => ({
+                    s: Number(w.std.toFixed(3)),
+                    b: Number(w.beats.toFixed(2)),
+                    v: w.speed,
+                    t: w.truth
+                }));
                 db.collection("session_summaries").doc(currentId).set({
                     sessionId: currentId,
                     userId: session.userId,
@@ -277,6 +310,7 @@
                     doseNo2: Number(totalDoseNo2.toFixed(3)),
                     avgComfort: avgComfort,
                     accuracy: accuracy,
+                    features: features,
                     savedAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
             }
@@ -378,11 +412,12 @@
         document.getElementById("sessionSelect").addEventListener("change", (e) => loadSession(e.target.value));
 
         // Saved results of all users
-        db.collection("session_summaries").orderBy("savedAt", "desc").limit(10).onSnapshot((snapshot) => {
+        let savedSessions = [];
+        db.collection("session_summaries").orderBy("savedAt", "desc").limit(20).onSnapshot((snapshot) => {
+            savedSessions = snapshot.docs.map(doc => doc.data());
             const tbody = document.getElementById("savedRows");
             tbody.innerHTML = "";
-            snapshot.docs.forEach((doc) => {
-                const s = doc.data();
+            savedSessions.slice(0, 10).forEach((s) => {
                 const row = document.createElement("tr");
                 [s.userId, s.label, s.minutes, s.detected, s.dosePm25, s.avgComfort].forEach((value) => {
                     const cell = document.createElement("td");
@@ -391,7 +426,125 @@
                 });
                 tbody.appendChild(row);
             });
+            showEvaluation();
         });
+
+        // =====================================================
+        // EXTRA TASK: measuring and improving the activity detection
+        // =====================================================
+
+        // All windows from all saved recordings
+        // (s = shaking, b = beats per second, v = GPS speed, t = the real activity)
+        function allFeatures() {
+            let all = [];
+            savedSessions.forEach(s => { if (s.features) all = all.concat(s.features); });
+            return all;
+        }
+
+        // Share of windows where the detected activity matches the real one (0 to 1)
+        function accuracy(r, features) {
+            if (features.length === 0) return 0;
+            let correct = 0;
+            features.forEach(f => {
+                if (classifyWith(r, f.s, f.b, f.v) === f.t) correct++;
+            });
+            return correct / features.length;
+        }
+
+        function percent(x) { return Math.round(100 * x) + "%"; }
+
+        let tuneReport = null;   // accuracy before and after the last auto-tune
+
+        function autoTune() {
+            // Every other recording is used to tune (train), the rest only to check (test).
+            // Checking on recordings the tuning never saw shows if the improvement is real.
+            let train = [];
+            let test = [];
+            savedSessions.filter(s => s.features).forEach((s, i) => {
+                if (i % 2 === 0) train = train.concat(s.features);
+                else test = test.concat(s.features);
+            });
+            if (train.length === 0) return;
+            const sameData = test.length === 0;    // only one recording saved so far
+            if (sameData) test = train;
+
+            // Try other values for one threshold at a time, keep a change if it gets more right
+            const options = {
+                stillStd: [0.03, 0.05, 0.08, 0.12, 0.2],
+                moveStd: [0.2, 0.3, 0.5, 0.8, 1.2],
+                walkMin: [1.0, 1.2, 1.4, 1.6, 1.8],
+                walkMax: [2.4, 2.8, 3.2, 3.6],
+                cycleMin: [0.4, 0.6, 0.8],
+                vehicleSpeed: [6, 9, 12]
+            };
+            let best = Object.assign({}, baseRules);
+            let bestScore = accuracy(best, train);
+            for (let pass = 0; pass < 3; pass++) {
+                for (const key in options) {
+                    options[key].forEach((value) => {
+                        const candidate = Object.assign({}, best);
+                        candidate[key] = value;
+                        if (candidate.cycleMin >= candidate.walkMin || candidate.walkMin >= candidate.walkMax) return;
+                        const score = accuracy(candidate, train);
+                        if (score > bestScore) {
+                            bestScore = score;
+                            best = candidate;
+                        }
+                    });
+                }
+            }
+
+            tuneReport = {
+                before: "original rules: " + percent(accuracy(baseRules, train)) + " on training recordings, " + percent(accuracy(baseRules, test)) + " on test recordings",
+                after: "tuned rules: " + percent(accuracy(best, train)) + " on training recordings, " + percent(accuracy(best, test)) + " on test recordings",
+                sameData: sameData
+            };
+            rules = best;
+            update();
+            showEvaluation();
+        }
+
+        // ---------- Accuracy and confusion matrix ----------
+        function showEvaluation() {
+            const all = allFeatures();
+            const list = document.getElementById("evalList");
+            const tbody = document.getElementById("matrixBody");
+            list.innerHTML = "";
+            tbody.innerHTML = "";
+            if (all.length === 0) {
+                addItem(list, "No saved recordings yet. Open each finished recording in the drop-down above first.");
+                return;
+            }
+
+            addItem(list, "Using " + all.length + " windows from saved recordings");
+            addItem(list, "Accuracy with the original rules: " + percent(accuracy(baseRules, all)));
+            addItem(list, "Accuracy with the current rules: " + percent(accuracy(rules, all)));
+            if (tuneReport) {
+                addItem(list, "Last auto-tune, " + tuneReport.before);
+                addItem(list, "Last auto-tune, " + tuneReport.after);
+                if (tuneReport.sameData) addItem(list, "Only one recording is saved, so the test result is not independent.");
+            }
+
+            // Confusion matrix: for each real activity, count what the rules detected
+            classes.forEach(real => {
+                const counts = [0, 0, 0, 0];   // detected: still, walking, cycling, vehicle
+                all.filter(f => f.t === real).forEach(f => {
+                    counts[classes.indexOf(classifyWith(rules, f.s, f.b, f.v))]++;
+                });
+                const total = counts.reduce((a, b) => a + b, 0);
+                const correct = total > 0 ? Math.round(100 * counts[classes.indexOf(real)] / total) + "%" : "-";
+
+                const row = document.createElement("tr");
+                [real].concat(counts, correct).forEach(v => {
+                    const cell = document.createElement("td");
+                    cell.textContent = v;
+                    row.appendChild(cell);
+                });
+                tbody.appendChild(row);
+            });
+        }
+
+        document.getElementById("tuneBtn").addEventListener("click", autoTune);
     </script>
 </body>
 </html>
