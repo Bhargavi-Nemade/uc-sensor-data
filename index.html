@@ -79,8 +79,6 @@
         let weatherTimer = null;
         let wakeLock = null;
 
-        // Readings are collected here and sent to Firebase every 5 seconds
-        // (sending every single reading would use up the free Firebase limit)
         let buffer = { startTime: null, dt: [], ax: [], ay: [], az: [] };
 
         function log(text) {
@@ -135,7 +133,6 @@
             log("Recording started: " + label);
         });
 
-        // ---------- Motion sensor ----------
         function handleMotion(event) {
             if (!isRecording) return;
             const now = Date.now();
@@ -146,7 +143,7 @@
             const y = a && a.y ? Number(a.y.toFixed(3)) : 0;
             const z = a && a.z ? Number(a.z.toFixed(3)) : 0;
 
-            buffer.dt.push(now - buffer.startTime);   // milliseconds since the first reading in this batch
+            buffer.dt.push(now - buffer.startTime);  
             buffer.ax.push(x);
             buffer.ay.push(y);
             buffer.az.push(z);
@@ -155,8 +152,6 @@
             sampleCount++;
             document.getElementById("counter").innerText = sampleCount;
         }
-
-        // ---------- Send the batch to Firebase ----------
         function sendBatch() {
             if (buffer.dt.length === 0) return;
             const b = buffer;
@@ -166,7 +161,7 @@
                 userId: userId,
                 sessionId: sessionId,
                 label: label,
-                t0: new Date(b.startTime).toISOString(),   // time of the first reading
+                t0: new Date(b.startTime).toISOString(),  
                 n: b.dt.length,
                 durationMs: b.dt[b.dt.length - 1],
                 dt: b.dt,
@@ -184,7 +179,6 @@
             });
         }
 
-        // ---------- GPS ----------
         function startGps() {
             if (!navigator.geolocation) {
                 document.getElementById("gpsText").innerText = "not supported";
@@ -202,7 +196,6 @@
             }, { enableHighAccuracy: true });
         }
 
-        // ---------- Keep the screen on (iPhones stop sensors when the screen locks) ----------
         async function keepScreenOn() {
             try {
                 if ("wakeLock" in navigator) {
@@ -213,7 +206,6 @@
             }
         }
 
-        // ---------- Open data: weather and air quality from Open-Meteo ----------
         async function fetchAndPushOpenData() {
             if (!isRecording) return;
             try {
@@ -223,8 +215,6 @@
                 const weather = (await weatherRes.json()).current;
                 const air = (await aqRes.json()).current;
 
-                // The document ID is the time Open-Meteo gives us, so phones that poll at the
-                // same time write to the same document instead of creating duplicates
                 await db.collection("open_weather_logs").doc(weather.time).set({
                     timestamp: new Date().toISOString(),
                     apiTime: new Date(weather.time + "Z").toISOString(),
@@ -251,13 +241,12 @@
             }
         }
 
-        // ---------- Stop button ----------
         document.getElementById("stopBtn").addEventListener("click", () => {
             isRecording = false;
             window.removeEventListener("devicemotion", handleMotion);
             clearInterval(batchTimer);
             clearInterval(weatherTimer);
-            sendBatch();   // send whatever is left
+            sendBatch();  
 
             if (gpsWatchId !== null) navigator.geolocation.clearWatch(gpsWatchId);
             if (wakeLock) wakeLock.release();
@@ -273,7 +262,6 @@
             document.getElementById("labelSelect").disabled = false;
             log("Stopped. " + sampleCount + " readings recorded.");
 
-            // Backup copy of the readings as a CSV file on the phone
             let csvContent = csvRows.map(e => e.join(",")).join("\n");
             let blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
             let link = document.createElement("a");
