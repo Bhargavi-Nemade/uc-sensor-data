@@ -95,8 +95,6 @@
                 document.getElementById("message").innerText = "Please choose an activity first.";
                 return;
             }
-
-            // iPhones need permission to use the motion sensor
             if (typeof DeviceMotionEvent.requestPermission === "function") {
                 try {
                     const response = await DeviceMotionEvent.requestPermission();
@@ -119,8 +117,6 @@
             document.getElementById("startBtn").disabled = true;
             document.getElementById("stopBtn").disabled = false;
             document.getElementById("labelSelect").disabled = true;
-
-            // Save one document that describes this recording
             db.collection("sessions").doc(sessionId).set({
                 sessionId: sessionId,
                 userId: userId,
