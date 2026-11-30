@@ -55,13 +55,13 @@
         <p>Open each finished recording in the drop-down above once, so its results are saved. Refresh the page to go back to the original rules.</p>
         <button id="tuneBtn">Auto-tune</button>
         <ul id="evalList"></ul>
-        <!-- <h4>Current vs. original rules</h4>
+        <h4>Current vs. original rules</h4>
         <table>
             <thead>
                 <tr><th>Threshold</th><th>Original (`baseRules`)</th><th>Current (`rules`)</th><th>Status</th></tr>
             </thead>
             <tbody id="rulesTableBody"></tbody>
-        </table> -->
+        </table>
         <table>
             <thead>
                 <tr><th>Real / detected</th><th>still</th><th>walking</th><th>cycling</th><th>vehicle</th><th>Correct</th></tr>
@@ -549,23 +549,23 @@
                 });
                 tbody.appendChild(row);
             });
-            // const rulesTbody = document.getElementById("rulesTableBody");
-            // rulesTbody.innerHTML = "";
-            // Object.keys(baseRules).forEach((key) => {
-            //     const origVal = baseRules[key];
-            //     const currVal = rules[key];
-            //     const changed = origVal !== currVal;
+            const rulesTbody = document.getElementById("rulesTableBody");
+            rulesTbody.innerHTML = "";
+            Object.keys(baseRules).forEach((key) => {
+                const origVal = baseRules[key];
+                const currVal = rules[key];
+                const changed = origVal !== currVal;
             
-            //     const row = document.createElement("tr");
-            //     if (changed) row.style.fontWeight = "bold";
+                const row = document.createElement("tr");
+                if (changed) row.style.fontWeight = "bold";
             
-            //     [key, origVal, currVal, changed ? "Tuned" : "Original"].forEach((text) => {
-            //         const cell = document.createElement("td");
-            //         cell.textContent = text;
-            //         row.appendChild(cell);
-            //     });
-            //     rulesTbody.appendChild(row);
-            // });
+                [key, origVal, currVal, changed ? "Tuned" : "Original"].forEach((text) => {
+                    const cell = document.createElement("td");
+                    cell.textContent = text;
+                    row.appendChild(cell);
+                });
+                rulesTbody.appendChild(row);
+            });
         }
 
         document.getElementById("tuneBtn").addEventListener("click", autoTune);
