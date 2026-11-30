@@ -81,7 +81,6 @@
     </div>
 
     <script>
-        // ---------- Firebase setup ----------
         const firebaseConfig = {
             apiKey: "AIzaSyAheLONGsLD_1Q-mNS0Wqyu8Elgic1CnWo",
             authDomain: "urbancompsensorapp.firebaseapp.com",
@@ -93,25 +92,18 @@
         };
         firebase.initializeApp(firebaseConfig);
         const db = firebase.firestore();
-
-        // ---------- Settings you can change ----------
-        // Litres of air a person breathes per minute (rough assumed values)
         const breathing = { still: 7, walking: 20, cycling: 30, vehicle: 8 };
 
-        // ---------- Rules for guessing the activity ----------
-        // baseRules are our original guesses. rules are the ones used right now
-        // (Auto-tune in the extra task section changes them)
         const baseRules = { stillStd: 0.08, moveStd: 0.5, walkMin: 1.4, walkMax: 2.8, cycleMin: 0.6, vehicleSpeed: 9 };
         let rules = Object.assign({}, baseRules);
         const classes = ["still", "walking", "cycling", "vehicle"];
 
-        // ---------- Variables ----------
-        let weatherList = [];      // latest weather records
-        let sessions = {};         // all sessions, by id
-        let currentId = "";        // the session chosen in the drop-down
-        let batches = [];          // sensor batches of the chosen session
+        let weatherList = [];      
+        let sessions = {};        
+        let currentId = "";     
+        let batches = [];     
         let stopListening = null;
-        let alreadySaved = {};     // sessions whose results we already saved
+        let alreadySaved = {}; 
         let movementChart = null;
         let doseChart = null;
 
@@ -122,27 +114,22 @@
             return total / list.length;
         }
 
-        // Bus, train, Luas and car are all "vehicle" for our detection
         function groupLabel(label) {
             if (label === "bus" || label === "train" || label === "luas" || label === "car") return "vehicle";
             return label;
         }
 
-        // ---------- STEP 1: work out numbers for one 5-second batch ----------
         function analyseBatch(b) {
-            // how strong the movement is at each moment
             const mag = [];
             for (let i = 0; i < b.n; i++) {
                 mag.push(Math.sqrt(b.ax[i] * b.ax[i] + b.ay[i] * b.ay[i] + b.az[i] * b.az[i]));
             }
 
-            // std = how much the movement varies (still = small, walking = big)
             const mean = average(mag);
             let squares = [];
             for (let i = 0; i < mag.length; i++) squares.push((mag[i] - mean) * (mag[i] - mean));
             const std = Math.sqrt(average(squares));
 
-            // jerk = how suddenly the movement changes (bumps and jolts)
             let jerkTotal = 0;
             for (let i = 1; i < mag.length; i++) {
                 const seconds = (b.dt[i] - b.dt[i - 1]) / 1000;
@@ -150,8 +137,6 @@
             }
             const jerk = jerkTotal / mag.length;
 
-            // beats per second: smooth the signal, then count how often it
-            // goes up through its average (one step or pedal stroke = one beat)
             const smooth = [];
             for (let i = 0; i < mag.length; i++) {
                 const start = Math.max(0, i - 9);
@@ -176,21 +161,18 @@
             };
         }
 
-        // ---------- STEP 2: guess the activity using simple rules ----------
-        // These numbers are starting guesses and can be tuned using our own recordings
         function classifyWith(r, std, beats, speed) {
-            if (std < r.stillStd) return "still";                                   // hardly moving
-            if (speed !== null && speed > r.vehicleSpeed) return "vehicle";         // too fast to walk or cycle
-            if (std > r.moveStd && beats >= r.walkMin && beats <= r.walkMax) return "walking";   // about 2 steps per second
-            if (std > r.moveStd && beats >= r.cycleMin && beats < r.walkMin) return "cycling";   // slower, smoother rhythm
-            return "vehicle";                                                       // gentle vibration, no steady rhythm
+            if (std < r.stillStd) return "still";                                   
+            if (speed !== null && speed > r.vehicleSpeed) return "vehicle";      
+            if (std > r.moveStd && beats >= r.walkMin && beats <= r.walkMax) return "walking";   
+            if (std > r.moveStd && beats >= r.cycleMin && beats < r.walkMin) return "cycling";   
+            return "vehicle";                                                      
         }
 
         function guessActivity(w) {
             return classifyWith(rules, w.std, w.beats, w.speed);
         }
 
-        // ---------- STEP 3: data fusion, find the weather closest in time ----------
         function findWeather(time) {
             const target = new Date(time).getTime();
             let best = null;
@@ -203,30 +185,25 @@
                     best = w;
                 }
             }
-            // ignore weather that is more than 3 hours away
             if (smallestGap > 3 * 60 * 60 * 1000) return null;
             return best;
         }
 
-        // ---------- STEP 4: exposure and comfort ----------
-        // dose (µg) = pollution in the air (µg/m3) x air breathed (m3)
         function calcDose(pollution, activity, minutes) {
             if (pollution === null || pollution === undefined) return 0;
-            const airBreathed = (breathing[activity] / 1000) * minutes;   // litres to cubic metres
+            const airBreathed = (breathing[activity] / 1000) * minutes;   
             return pollution * airBreathed;
         }
 
-        // comfort score: start at 100 and take points off
         function calcComfort(w, weather) {
             let score = 100;
-            score = score - Math.min(50, w.std * 15);    // shaking
-            score = score - Math.min(30, w.jerk / 4);    // sudden jolts
+            score = score - Math.min(50, w.std * 15);    
+            score = score - Math.min(30, w.jerk / 4);  
             if (weather && weather.wind_gusts >= 50) score = score - 10;
             if (weather && weather.precipitation >= 0.5) score = score - 10;
             return Math.max(0, Math.round(score));
         }
 
-        // ---------- Do everything and show it ----------
         function update() {
             showWeather();
             if (currentId === "" || batches.length === 0) {
@@ -234,7 +211,6 @@
                 return;
             }
 
-            // oldest batch first
             batches.sort((a, b) => a.t0.localeCompare(b.t0));
 
             let windows = [];
@@ -252,7 +228,6 @@
             }
             if (windows.length === 0) return;
 
-            // totals
             let counts = {};
             let correct = 0;
             let totalMinutes = 0;
@@ -275,7 +250,6 @@
             const avgComfort = Math.round(average(comforts));
             const accuracy = Math.round(100 * correct / windows.length);
 
-            // text results
             const list = document.getElementById("resultList");
             list.innerHTML = "";
             addItem(list, "Duration: " + totalMinutes.toFixed(1) + " minutes");
@@ -286,21 +260,17 @@
             addItem(list, "Detected activity matches the label: " + accuracy + "%");
             document.getElementById("statusText").innerText = windows.length + " windows analysed from " + batches.length + " uploaded batches.";
 
-            // charts
             const labels = windows.map(w => new Date(w.time).toLocaleTimeString());
             let running = 0;
             const cumulative = windows.map(w => { running += w.dose; return Number(running.toFixed(4)); });
             movementChart = drawChart(movementChart, "movementChart", labels, windows.map(w => Number(w.std.toFixed(2))), "Movement intensity (m/s²)");
             doseChart = drawChart(doseChart, "doseChart", labels, cumulative, "PM2.5 breathed in so far (µg)");
 
-            // alert, based on the activity in the last window
             showAlert(windows[windows.length - 1].activity);
 
-            // save the results once the recording has finished
             const session = sessions[currentId];
             if (session && session.status === "done" && !alreadySaved[currentId]) {
                 alreadySaved[currentId] = true;
-                // keep the small numbers for each window, the extra task section uses them
                 const features = windows.slice(-400).map(w => ({
                     s: Number(w.std.toFixed(3)),
                     b: Number(w.beats.toFixed(2)),
@@ -341,8 +311,6 @@
                 }
             });
         }
-
-        // ---------- Weather text and alert ----------
         function showWeather() {
             if (weatherList.length === 0) {
                 document.getElementById("weatherText").innerText = "No weather data yet.";
@@ -353,14 +321,12 @@
                 "Temperature " + w.temperature_c + " °C, wind " + w.wind_speed + " km/h (gusts " + w.wind_gusts + "), rain " +
                 w.precipitation + " mm, European AQI " + w.european_aqi + ", PM2.5 " + w.pm2_5 + " µg/m3, NO2 " + w.nitrogen_dioxide + " µg/m3.";
         }
-
-        // Emulated actuation: we show a warning on screen instead of controlling a real device
         function showAlert(activity) {
             const box = document.getElementById("alertBox");
             if (weatherList.length === 0) { box.innerHTML = ""; return; }
             const w = weatherList[0];
             let aqi = w.european_aqi;
-            if (document.getElementById("demoBox").checked) aqi = 85;   // fake bad air for the demo
+            if (document.getElementById("demoBox").checked) aqi = 85; 
 
             let message = "";
             if (aqi >= 60) message += "Air quality is poor (AQI " + aqi + "). Avoid cycling or hard exercise outside. ";
@@ -377,14 +343,10 @@
         }
         document.getElementById("demoBox").addEventListener("change", () => update());
 
-        // ---------- Listening to Firebase (onSnapshot runs again whenever the data changes) ----------
-        // Latest 100 weather records
         db.collection("open_weather_logs").orderBy("timestamp", "desc").limit(100).onSnapshot((snapshot) => {
             weatherList = snapshot.docs.map(doc => doc.data());
             update();
         });
-
-        // The recordings for the drop-down
         db.collection("sessions").orderBy("startedAt", "desc").limit(20).onSnapshot((snapshot) => {
             const select = document.getElementById("sessionSelect");
             const previous = select.value;
@@ -406,7 +368,6 @@
             if (select.value !== currentId) loadSession(select.value);
         });
 
-        // The sensor data of the chosen recording (updates live while someone is recording)
         function loadSession(id) {
             if (stopListening) stopListening();
             currentId = id;
@@ -418,7 +379,6 @@
         }
         document.getElementById("sessionSelect").addEventListener("change", (e) => loadSession(e.target.value));
 
-        // Saved results of all users
         let savedSessions = [];
         db.collection("session_summaries").orderBy("savedAt", "desc").limit(20).onSnapshot((snapshot) => {
             savedSessions = snapshot.docs.map(doc => doc.data());
@@ -436,19 +396,12 @@
             showEvaluation();
         });
 
-        // =====================================================
-        // EXTRA TASK: measuring and improving the activity detection
-        // =====================================================
-
-        // All windows from all saved recordings
-        // (s = shaking, b = beats per second, v = GPS speed, t = the real activity)
         function allFeatures() {
             let all = [];
             savedSessions.forEach(s => { if (s.features) all = all.concat(s.features); });
             return all;
         }
 
-        // Share of windows where the detected activity matches the real one (0 to 1)
         function accuracy(r, features) {
             if (features.length === 0) return 0;
             let correct = 0;
@@ -460,11 +413,9 @@
 
         function percent(x) { return Math.round(100 * x) + "%"; }
 
-        let tuneReport = null;   // accuracy before and after the last auto-tune
+        let tuneReport = null;   
 
         function autoTune() {
-            // Every other recording is used to tune (train), the rest only to check (test).
-            // Checking on recordings the tuning never saw shows if the improvement is real.
             let train = [];
             let test = [];
             savedSessions.filter(s => s.features).forEach((s, i) => {
@@ -472,10 +423,9 @@
                 else test = test.concat(s.features);
             });
             if (train.length === 0) return;
-            const sameData = test.length === 0;    // only one recording saved so far
+            const sameData = test.length === 0;    
             if (sameData) test = train;
 
-            // Try other values for one threshold at a time, keep a change if it gets more right
             const options = {
                 stillStd: [0.03, 0.05, 0.08, 0.12, 0.2],
                 moveStd: [0.2, 0.3, 0.5, 0.8, 1.2],
@@ -511,7 +461,6 @@
             showEvaluation();
         }
 
-        // ---------- Accuracy and confusion matrix ----------
         function showEvaluation() {
             const all = allFeatures();
             const list = document.getElementById("evalList");
@@ -532,9 +481,8 @@
                 if (tuneReport.sameData) addItem(list, "Only one recording is saved, so the test result is not independent.");
             }
 
-            // Confusion matrix: for each real activity, count what the rules detected
             classes.forEach(real => {
-                const counts = [0, 0, 0, 0];   // detected: still, walking, cycling, vehicle
+                const counts = [0, 0, 0, 0];  
                 all.filter(f => f.t === real).forEach(f => {
                     counts[classes.indexOf(classifyWith(rules, f.s, f.b, f.v))]++;
                 });
