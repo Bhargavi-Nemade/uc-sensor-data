@@ -51,10 +51,17 @@
 
     <div class="card">
         <h3>Extra task: improving the activity detection</h3>
-        <p>The activity guess is the weakest part of the analysis, so here it is measured and improved. In the table, rows are the real activity (from your label) and columns are what the rules detected. Auto-tune searches for better thresholds using every other saved recording, and checks them on the recordings it did not use.</p>
+        <p>The activity guess is the weakest part of the analysis, so it is measured and improved. In the table, rows are the real activity and columns are what the rules detected. Auto-tune searches for better thresholds using training recording, and checks them on the test recordings.</p>
         <p>Open each finished recording in the drop-down above once, so its results are saved. Refresh the page to go back to the original rules.</p>
         <button id="tuneBtn">Auto-tune</button>
         <ul id="evalList"></ul>
+        <h4>Current vs. original rules</h4>
+        <table>
+            <thead>
+                <tr><th>Threshold</th><th>Original (`baseRules`)</th><th>Current (`rules`)</th><th>Status</th></tr>
+            </thead>
+            <tbody id="rulesTableBody"></tbody>
+        </table>
         <table>
             <thead>
                 <tr><th>Real / detected</th><th>still</th><th>walking</th><th>cycling</th><th>vehicle</th><th>Correct</th></tr>
@@ -541,6 +548,23 @@
                     row.appendChild(cell);
                 });
                 tbody.appendChild(row);
+            });
+            const rulesTbody = document.getElementById("rulesTableBody");
+            rulesTbody.innerHTML = "";
+            Object.keys(baseRules).forEach((key) => {
+                const origVal = baseRules[key];
+                const currVal = rules[key];
+                const changed = origVal !== currVal;
+            
+                const row = document.createElement("tr");
+                if (changed) row.style.fontWeight = "bold";
+            
+                [key, origVal, currVal, changed ? "Tuned" : "Original"].forEach((text) => {
+                    const cell = document.createElement("td");
+                    cell.textContent = text;
+                    row.appendChild(cell);
+                });
+                rulesTbody.appendChild(row);
             });
         }
 
